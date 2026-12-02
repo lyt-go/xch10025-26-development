@@ -1,9 +1,13 @@
 """模块服务基类：共享查询、登记、动作和统计骨架；支持跨模块数据验证。"""
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from app.store import store
+
+# 当前动作请求的上下文（提交人、凭据、目标等），由资源路由在分派前写入。
+action_context: ContextVar[dict[str, Any]] = ContextVar("action_context", default={})
 
 
 class BaseModuleService:
@@ -15,6 +19,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 动作允许出现的状态范围（不声明则按状态序向后推进）
+    ACTION_SCOPES: dict[str, list[str]] = {}
 
     # 跨模块验证：{目标字段: (来源模块, 来源字段, 状态条件)}
     CROSS_VALIDATE: dict[str, tuple[str, str, list[str] | None]] = {}
@@ -98,9 +104,28 @@ class BaseModuleService:
                     errors.append(f"{field_name}「{value}」状态为「{current_status}」，需要状态为「{allowed}」")
         return errors
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        *,
+        operator: str | None = None,
+        evidence: str | None = None,
+        target: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        payload = {"operator": operator, "evidence": evidence, "target": target}
+        payload.update(extra or {})
+        token = action_context.set(payload)
+        try:
+            with store.edit(self.MODULE):
+                return self._run_action(entry_id, action)
+        finally:
+            action_context.reset(token)
+
+    @staticmethod
+    def ctx() -> dict[str, Any]:
+        return action_context.get()
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)

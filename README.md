@@ -11,13 +11,14 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
-│   ├── src/data/modules.ts              18个业务模块配置
+│   ├── src/data/modules.ts              19个业务模块配置
 │   ├── src/api/              统一请求封装
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/cross_module.py  跨模块链路与快照
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
-│   ├── app/services/base.py     共享服务骨架
+│   ├── app/services/base.py     共享服务骨架（动作上下文 operator/evidence/target）
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
@@ -64,6 +65,7 @@ npm run dev
 | 研究成果 | `research_output` | 研究产出 | 成果标题、研究主题、作者团队 |
 | 威胁评估 | `threat_assessment` | 评估报告 | 评估对象、威胁类别、威胁程度 |
 | 装备管理 | `equipment_mgmt` | 装备档案 | 装备名称、装备类型、购入日期 |
+| 巡护预约 | `patrol_reservation` | 巡护预约 | 预约班次、预约装备、实际使用装备、归还凭据状态 |
 | 公众宣教 | `public_education` | 宣教资料 | 资料名称、宣教主题、目标受众 |
 | 合作项目 | `cooperation_project` | 项目档案 | 项目名称、合作机构、项目周期 |
 | 数据分析 | `data_analysis` | 分析记录 | 分析主题、数据来源、分析方法 |
@@ -75,3 +77,21 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 空归还凭据处理链（装备 M4 场景）
+
+装备暂放回柜台但没有正式签单时，动作通过 `POST /api/{module}/{id}/actions` 的
+`operator`（夜班/库岗/晨班）和 `evidence`（凭据编号/交接回执）携带身份与凭据：
+
+1. **双方都可发起待核**：夜班在装备管理页执行「申请待核补签」，库岗执行「申请待核接管」，
+   两边申请的真实受理状态与下一处理人可在「归还详情」页
+   （`GET /api/equipment_mgmt/{id}/return-detail`）核对。
+2. **暂放不等于接管**：库房未实收时实际保管责任仍在夜班；库岗「提交实物补签」会被拒，
+   只能由夜班「补交归还证据」，装备维持「暂放」。
+3. **接管回执定责**：库岗当面点收后「登记接管回执」，实际保管责任才转移到库岗；
+   此后夜班从未同步的旧领用单补记实物已交将被拒。
+4. **唯一有效凭据**：只有实际持有当前保管责任的角色能「提交实物补签」，
+   同一装备的有效归还凭据全局只有一份，补签成功后装备回到「在库」。
+5. **巡护预约闸门**（`patrol_reservation`）：无有效归还凭据时晨班不能领用该装备开巡，
+   可「退回处理」生成退回处理凭据；已领用的实际使用装备（如 M5）一经锁定，
+   其他装备（如 M4）后来补签也不能改写本次记录。

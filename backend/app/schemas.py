@@ -29,3 +29,8 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 动作提交人（夜班/库岗/晨班等角色身份）与随附凭据/目标参数。
+    operator: str | None = None
+    evidence: str | None = None
+    target: str | None = None
+    extra: dict[str, Any] = Field(default_factory=dict)

@@ -17,6 +17,10 @@
           <option value="李雪茹">李雪茹（生态学家）</option>
           <option value="王国栋">王国栋（数据分析师）</option>
           <option value="陈小东">陈小东（野外考察）</option>
+          <option value="夜班">夜班（原领用人）</option>
+          <option value="库岗">库岗（库房）</option>
+          <option value="晨班">晨班（巡护预约）</option>
+          <option value="主管">主管</option>
         </select>
       </div>
     </aside>
@@ -57,6 +61,7 @@ const navItems = [
   { label: "研究成果", path: "/research_output" },
   { label: "威胁评估", path: "/threat_assessment" },
   { label: "装备管理", path: "/equipment_mgmt" },
+  { label: "巡护预约", path: "/patrol_reservation" },
   { label: "公众宣教", path: "/public_education" },
   { label: "合作项目", path: "/cooperation_project" },
   { label: "数据分析", path: "/data_analysis" },

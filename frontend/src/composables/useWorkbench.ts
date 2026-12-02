@@ -3,19 +3,66 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  fetchReturnDetail,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
-export const availableRoles = ['张凤龙', '李雪茹', '陈小东', '王国栋', '刘洋', '扎西']
+export const availableRoles = ['张凤龙', '李雪茹', '陈小东', '王国栋', '刘洋', '扎西', '夜班', '库岗', '晨班', '主管']
 
 export const roleModules: Record<string, string[]> = {
-  '张凤龙': ['species_register', 'tracking_device', 'location_record', 'migration_track', 'rescue_record', 'population_census', 'habitat_survey', 'annual_summary', 'data_analysis', 'equipment_mgmt', 'genetic_sample', 'public_education', 'cooperation_project', 'photo_archive', 'research_output'],
+  '张凤龙': ['species_register', 'tracking_device', 'location_record', 'migration_track', 'rescue_record', 'population_census', 'habitat_survey', 'annual_summary', 'data_analysis', 'equipment_mgmt', 'patrol_reservation', 'genetic_sample', 'public_education', 'cooperation_project', 'photo_archive', 'research_output'],
   '李雪茹': ['species_register', 'tracking_device', 'behavior_observe', 'population_census', 'habitat_survey', 'patrol_record', 'threat_assessment', 'genetic_sample', 'public_education', 'cooperation_project', 'research_output'],
   '陈小东': ['species_register', 'habitat_survey', 'population_census', 'patrol_record', 'threat_assessment', 'public_education', 'data_analysis', 'research_output'],
-  '王国栋': ['species_register', 'tracking_device', 'migration_track', 'behavior_observe', 'habitat_survey', 'population_census', 'patrol_record', 'threat_assessment', 'public_education', 'photo_archive', 'research_output', 'cooperation_project', 'annual_summary'],
+  '王国栋': ['species_register', 'tracking_device', 'migration_track', 'behavior_observe', 'habitat_survey', 'population_census', 'patrol_record', 'threat_assessment', 'public_education', 'photo_archive', 'research_output', 'cooperation_project', 'annual_summary', 'patrol_reservation'],
+  '夜班': ['equipment_mgmt', 'patrol_reservation'],
+  '库岗': ['equipment_mgmt', 'patrol_reservation'],
+  '晨班': ['patrol_reservation', 'equipment_mgmt'],
+  '主管': ['equipment_mgmt', 'patrol_reservation'],
+}
+
+// 各动作允许的角色身份（未声明的动作沿用模块访问权限）
+const roleActionRules: Record<string, Record<string, string[]>> = {
+  equipment_mgmt: {
+    '申请待核补签': ['夜班'],
+    '申请待核接管': ['库岗'],
+    '登记接管回执': ['库岗'],
+    '补交归还证据': ['夜班'],
+    '提交实物补签': ['夜班', '库岗'],
+  },
+  patrol_reservation: {
+    '退回处理': ['晨班'],
+    '领用可用件': ['晨班'],
+    '重试开巡': ['晨班'],
+  },
+}
+
+// 动作可用状态范围（与后端 ACTION_SCOPES 对齐），未声明则按状态序向后推进
+const actionStatusScopes: Record<string, Record<string, string[]>> = {
+  equipment_mgmt: {
+    '申请待核补签': ['已领用', '待核', '暂放'],
+    '申请待核接管': ['已领用', '待核', '暂放'],
+    '登记接管回执': ['待核', '暂放'],
+    '补交归还证据': ['待核', '暂放'],
+    '提交实物补签': ['待核', '暂放', '已领用'],
+    '报修处理': ['在库', '已领用', '使用中', '待核', '暂放'],
+  },
+  patrol_reservation: {
+    '退回处理': ['已预约', '凭据不足'],
+    '领用可用件': ['已预约', '已退回'],
+    '重试开巡': ['已退回', '已领用', '凭据不足'],
+  },
+}
+
+// 需要随动作提交凭据/目标参数的动作
+const evidenceActions = ['申请待核补签', '登记接管回执', '补交归还证据', '提交实物补签']
+const evidenceLabels: Record<string, string> = {
+  '申请待核补签': '归还证据（交接说明/凭据编号）',
+  '登记接管回执': '当面实物签收的交接回执编号',
+  '补交归还证据': '补交的归还证据内容',
+  '提交实物补签': '实物补签凭据编号（可留空，默认取接管回执）',
 }
 
 const linkMap: Record<string, { module: string; label: string }[]> = {
@@ -52,6 +99,12 @@ const linkMap: Record<string, { module: string; label: string }[]> = {
   patrol_record: [
     { module: 'threat_assessment', label: '威胁评估' },
     { module: 'public_education', label: '公众宣教' },
+  ],
+  equipment_mgmt: [
+    { module: 'patrol_reservation', label: '巡护预约' },
+  ],
+  patrol_reservation: [
+    { module: 'equipment_mgmt', label: '装备管理' },
   ],
   threat_assessment: [
     { module: 'patrol_record', label: '巡护记录' },
@@ -163,12 +216,14 @@ export function useWorkbench(moduleKey: () => string) {
     const current = String(row.status)
     const allActions = meta.value.actions
     const targets = meta.value.actionTargets
-    const currentIndex = meta.value.statuses.indexOf(current)
-    if (currentIndex < 0) return allActions
+    const scopes = actionStatusScopes[moduleKey()]
     return allActions.filter((action) => {
+      if (scopes && scopes[action]) return scopes[action].includes(current)
       const target = targets[action]
       if (!target) return false
       const targetIndex = meta.value.statuses.indexOf(target)
+      const currentIndex = meta.value.statuses.indexOf(current)
+      if (currentIndex < 0) return true
       return targetIndex > currentIndex || action.includes('退回') || action.includes('重查') || action.includes('更新')
     })
   }
@@ -180,6 +235,8 @@ export function useWorkbench(moduleKey: () => string) {
   function isActionDisabled(action: string, _row: EntryRow): boolean {
     const role = currentRole.value
     if (role && !(roleModules[role] || []).includes(moduleKey())) return true
+    const allowed = roleActionRules[moduleKey()]?.[action]
+    if (allowed) return !role || !allowed.includes(role)
     return false
   }
 
@@ -248,13 +305,50 @@ export function useWorkbench(moduleKey: () => string) {
 
   async function runAction(action: string, row: EntryRow) {
     errorMessage.value = ''
+    const options: { operator?: string; evidence?: string; target?: string } = {}
+    if (currentRole.value) options.operator = currentRole.value
+    if (evidenceActions.includes(action)) {
+      const label = evidenceLabels[action] ?? '凭据'
+      const evidence = window.prompt(`请填写${label}：`)
+      if (evidence === null) return
+      if (evidence.trim()) options.evidence = evidence.trim()
+      else if (action !== '提交实物补签') {
+        errorMessage.value = `${action}必须随附凭据`
+        return
+      }
+    }
+    if (action === '领用可用件') {
+      const target = window.prompt('请输入要领用的装备名称（默认取预约装备）：', String(row['预约装备'] ?? ''))
+      if (target === null) return
+      if (target.trim()) options.target = target.trim()
+    }
     try {
-      const result = await applyAction(meta.value.key, Number(row.id), action)
+      const result = await applyAction(meta.value.key, Number(row.id), action, options)
       if (!result.ok) throw new Error(result.message)
       await reload()
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
     }
+  }
+
+  // ── 装备归还详情页：核对凭据、实际保管责任与可补签角色 ──
+  const returnDetail = ref<Record<string, unknown> | null>(null)
+  const detailLoading = ref(false)
+
+  async function openReturnDetail(row: EntryRow) {
+    detailLoading.value = true
+    errorMessage.value = ''
+    try {
+      returnDetail.value = await fetchReturnDetail(Number(row.id))
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '归还详情读取失败'
+    } finally {
+      detailLoading.value = false
+    }
+  }
+
+  function closeReturnDetail() {
+    returnDetail.value = null
   }
 
   onMounted(reload)
@@ -289,5 +383,9 @@ export function useWorkbench(moduleKey: () => string) {
     submitCreate,
     runAction,
     reload,
+    returnDetail,
+    detailLoading,
+    openReturnDetail,
+    closeReturnDetail,
   }
 }

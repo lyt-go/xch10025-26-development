@@ -34,15 +34,28 @@ export async function createEntry(
   return await response.json()
 }
 
+export type ActionOptions = {
+  operator?: string
+  evidence?: string
+  target?: string
+}
+
 export async function runAction(
   key: string,
   id: number,
   action: string,
+  options: ActionOptions = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...options }),
   })
+  return await response.json()
+}
+
+export async function fetchReturnDetail(id: number): Promise<Record<string, unknown>> {
+  const response = await request(`/api/equipment_mgmt/${id}/return-detail`)
+  if (!response.ok) throw new Error('归还详情读取失败')
   return await response.json()
 }
 

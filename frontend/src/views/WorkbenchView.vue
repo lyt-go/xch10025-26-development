@@ -83,6 +83,15 @@
           </td>
           <td class="row-actions">
             <button
+              v-if="moduleKey === 'equipment_mgmt'"
+              class="link"
+              type="button"
+              :data-testid="`return-detail-${row.id}`"
+              @click="openReturnDetail(row)"
+            >
+              归还详情
+            </button>
+            <button
               v-for="action in getAvailableActions(row)"
               :key="action"
               class="link"
@@ -144,6 +153,54 @@
       <button class="btn" @click="expandedRow = null">关闭</button>
     </div>
 
+    <!-- 装备归还详情面板：核对凭据状态与可完成补签的角色 -->
+    <div v-if="returnDetail" class="ref-panel return-panel" data-testid="return-detail-panel">
+      <h4>归还详情 · {{ returnDetail['装备'] }}</h4>
+      <div class="detail-grid">
+        <div><span class="detail-label">装备状态</span><strong>{{ returnDetail['装备状态'] }}</strong></div>
+        <div><span class="detail-label">凭据状态</span><strong>{{ returnDetail['凭据状态'] }}</strong></div>
+        <div><span class="detail-label">原领用人</span><strong>{{ returnDetail['原领用人'] }}</strong></div>
+        <div><span class="detail-label">库房实收</span><strong>{{ returnDetail['库房实收'] ? '是' : '否' }}</strong></div>
+        <div><span class="detail-label">实际保管责任</span><strong class="custodian">{{ returnDetail['实际保管责任'] }}</strong></div>
+        <div><span class="detail-label">下一处理人</span><strong>{{ returnDetail['下一处理人'] }}</strong></div>
+      </div>
+      <div class="detail-block">
+        <span class="detail-label">可发起待核：</span>
+        <span v-for="r in (returnDetail['可发起待核角色'] as string[])" :key="r" class="role-chip">{{ r }}</span>
+        <span v-if="!(returnDetail['可发起待核角色'] as string[])?.length" class="muted">—</span>
+      </div>
+      <div class="detail-block">
+        <span class="detail-label">可完成实物补签：</span>
+        <span v-for="r in (returnDetail['可完成补签角色'] as string[])" :key="r" class="role-chip chip-final">{{ r }}</span>
+        <span v-if="!(returnDetail['可完成补签角色'] as string[])?.length" class="muted">暂无可补签角色（需先完成库房实收与接管回执）</span>
+      </div>
+      <div v-if="returnDetail['接管回执']" class="detail-block">
+        <span class="detail-label">接管回执：</span>
+        <span>{{ (returnDetail['接管回执'] as Record<string, string>)['回执编号'] }}（{{ (returnDetail['接管回执'] as Record<string, string>)['签收人'] }} / {{ (returnDetail['接管回执'] as Record<string, string>)['受理状态'] }}）</span>
+      </div>
+      <div v-if="returnDetail['有效凭据']" class="detail-block">
+        <span class="detail-label">有效归还凭据：</span>
+        <span>{{ (returnDetail['有效凭据'] as Record<string, string>)['凭据编号'] }}（提交人：{{ (returnDetail['有效凭据'] as Record<string, string>)['提交人'] }}）</span>
+      </div>
+      <div class="detail-block">
+        <span class="detail-label">待核申请：</span>
+        <table v-if="(returnDetail['待核申请'] as unknown[])?.length" class="mini-table">
+          <thead><tr><th>申请人</th><th>证据</th><th>受理状态</th><th>下一处理人</th></tr></thead>
+          <tbody>
+            <tr v-for="(claim, i) in (returnDetail['待核申请'] as Record<string, string>[])" :key="i">
+              <td>{{ claim['申请人'] }}</td><td>{{ claim['证据'] }}</td>
+              <td>{{ claim['受理状态'] }}</td><td>{{ claim['下一处理人'] }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <span v-else class="muted">暂无</span>
+      </div>
+      <ul v-if="(returnDetail['处理记录'] as string[])?.length" class="log-list">
+        <li v-for="(line, i) in (returnDetail['处理记录'] as string[])" :key="i">{{ line }}</li>
+      </ul>
+      <button class="btn" @click="closeReturnDetail">关闭</button>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -160,7 +217,8 @@ const {
   createValues, createWarnings, expandedRow, currentRole, canCreate, crossRefs,
   stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
   isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
-  openCreate, submitCreate, runAction,
+  openCreate, submitCreate, runAction, reload,
+  returnDetail, openReturnDetail, closeReturnDetail,
 } = useWorkbench(() => props.moduleKey)
 </script>
 
@@ -207,8 +265,15 @@ const {
 .status-badge.status-待填写, .status-badge.status-待整理, .status-badge.status-待评估,
 .status-badge.status-待更新, .status-badge.status-待补充, .status-badge.status-待标注,
 .status-badge.status-待复核, .status-badge.status-待分析, .status-badge.status-待立项,
-.status-badge.status-待绘制 {
+.status-badge.status-待绘制, .status-badge.status-待核, .status-badge.status-已预约,
+.status-badge.status-已退回, .status-badge.status-凭据不足 {
   background: #fef3c7; color: #92400e;
+}
+.status-badge.status-暂放 {
+  background: #ffedd5; color: #9a3412;
+}
+.status-badge.status-在库, .status-badge.status-已开巡, .status-badge.status-已领用 {
+  background: #dcfce7; color: #166534;
 }
 .status-badge.status-异常数据, .status-badge.status-需复查, .status-badge.status-需重查,
 .status-badge.status-需跟进, .status-badge.status-需更新, .status-badge.status-待维修,
@@ -249,4 +314,25 @@ const {
 .field-warn { color: #b45309; font-weight: normal; }
 .legend-item { margin-right: 12px; color: #94a3b8; font-size: 12px; }
 .legend-active { color: #1f2937; font-weight: 500; }
+.return-panel { border-color: #c7d7ce; }
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12em, 1fr));
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+.detail-grid > div { display: flex; flex-direction: column; gap: 2px; }
+.detail-label { color: #64748b; font-size: 12px; }
+.custodian { color: #b42318; }
+.detail-block { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; font-size: 13px; }
+.role-chip {
+  background: #e6ede7; color: #175849; border-radius: 999px;
+  padding: 2px 10px; font-size: 12px;
+}
+.chip-final { background: #dcfce7; color: #166534; font-weight: 600; }
+.muted { color: #94a3b8; font-size: 12px; }
+.mini-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+.mini-table th, .mini-table td { border: 1px solid #e2e8f0; padding: 4px 8px; text-align: left; }
+.log-list { margin: 8px 0; padding-left: 18px; font-size: 12px; color: #475569; }
+.log-list li { margin: 2px 0; }
 </style>

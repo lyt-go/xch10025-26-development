@@ -82,6 +82,16 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     return entry
 
 
+@router.get("/equipment_mgmt/{entry_id}/return-detail", response_model=dict)
+def equipment_return_detail(entry_id: int) -> dict[str, Any]:
+    """归还详情页：核对凭据状态、实际保管责任与当前可完成补签的角色。"""
+    service = require_service("equipment_mgmt")
+    detail = service.return_detail(entry_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"装备档案 {entry_id} 不存在或已归档")
+    return detail
+
+
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
@@ -94,5 +104,12 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id,
+        payload.action.strip(),
+        operator=payload.operator,
+        evidence=payload.evidence,
+        target=payload.target,
+        extra=payload.extra,
+    )
     return ActionResult(ok=entry is not None, message=message, entry=entry)
